@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OSS License Checker — GitHubリポジトリの依存ライセンスを調査</title>
-<meta name="description" content="GitHubのPythonプロジェクトのURLを入れるだけで、依存パッケージのライセンスを一覧化し、許可・禁止ルールで検査します。">
+<title>OSS License Checker — GitHubリポジトリの依存ライセンスを調査（Python・Rust・C++）</title>
+<meta name="description" content="GitHubのURLを入れるだけで、Python・Rust・C++プロジェクトの依存ライセンスを一覧化し、許可・禁止ルールで検査します。">
 <link rel="stylesheet" href="app/style.css">
 </head>
 <body>
@@ -12,7 +12,7 @@
 <header>
   <div class="eyebrow">OSS License Checker</div>
   <h1>Know what ships.</h1>
-  <p class="lead">GitHubのPythonプロジェクトのURLを入れると、依存パッケージ（推移依存を含む）のライセンスを一覧化し、ポリシーで検査します。ブラウザ内で動くので、インストールは不要です。</p>
+  <p class="lead">GitHubリポジトリのURLを入れると、依存パッケージ（推移依存を含む）のライセンスを一覧化し、ポリシーで検査します。対応: <strong>Python</strong>（PyPI）・<strong>Rust</strong>（crates.io）・<strong>C++</strong>（vcpkg / Conan）。ブラウザ内で動くので、インストールは不要です。</p>
 
   <form id="check-form" autocomplete="off">
     <label class="sr-only" for="repo">GitHubリポジトリのURL</label>
@@ -25,7 +25,8 @@
       <button type="button" class="chip" data-repo="https://github.com/psf/requests">psf/requests</button>
       <button type="button" class="chip" data-repo="https://github.com/encode/httpx">encode/httpx</button>
       <button type="button" class="chip" data-repo="https://github.com/fastapi/fastapi">fastapi/fastapi</button>
-      <button type="button" class="chip" data-repo="https://github.com/Textualize/rich">Textualize/rich</button>
+      <button type="button" class="chip" data-repo="https://github.com/BurntSushi/ripgrep">BurntSushi/ripgrep（Rust）</button>
+      <button type="button" class="chip" data-repo="https://github.com/OpenTTD/OpenTTD">OpenTTD/OpenTTD（C++・vcpkg）</button>
     </p>
     <details class="options">
       <summary>詳細設定（対象環境・extras・ポリシー）</summary>
@@ -37,19 +38,23 @@
             <option value="windows">Windows</option>
           </select>
         </label>
-        <label>Python
+        <label>Python（Pythonのみ）
           <select id="python" name="py">
             <option>3.11</option><option selected>3.12</option><option>3.13</option><option>3.14</option>
           </select>
         </label>
         <label>依存の読み込み元
           <select id="source" name="source">
-            <option value="auto">自動（pyproject.toml → requirements.txt）</option>
-            <option value="pyproject">pyproject.toml</option>
-            <option value="requirements">requirements.txt</option>
+            <option value="auto">自動判定</option>
+            <option value="python">Python（pyproject.toml → requirements.txt）</option>
+            <option value="pyproject">Python: pyproject.toml</option>
+            <option value="requirements">Python: requirements.txt</option>
+            <option value="rust">Rust: Cargo.toml / Cargo.lock</option>
+            <option value="vcpkg">C++: vcpkg.json</option>
+            <option value="conan">C++: conanfile.py / conanfile.txt</option>
           </select>
         </label>
-        <label>extras（カンマ区切り）
+        <label>extras（Pythonのみ、カンマ区切り）
           <input id="extras" name="extras" type="text" spellcheck="false" placeholder="例: http2, cli">
         </label>
         <label class="wide">許可するライセンス（SPDX、カンマまたは改行区切り。空なら一覧のみ）
@@ -93,15 +98,15 @@
 <section class="explain">
   <h2>しくみと注意点</h2>
   <div class="grid">
-    <div class="card"><h3>何を読むか</h3><p>公開リポジトリの <code>pyproject.toml</code>（静的な <code>[project]</code>）か <code>requirements.txt</code> を読み、PyPIのメタデータから推移依存をたどります。サブフォルダやファイルのURLも指定できます。</p></div>
-    <div class="card"><h3>判定は同じエンジン</h3><p>CLIと同じPythonコードをブラウザ内（Pyodide）で実行し、同じ基準で許可・禁止・不明を判定します。パッケージのインストールやコード実行はしません。</p></div>
-    <div class="card"><h3>結果は推定です</h3><p>版は「条件を満たす最新版」を選ぶ簡易解決で、ロックファイルや実際のインストールとは異なる場合があります。リリース判断には、実環境でのCLI検査を使ってください。</p></div>
+    <div class="card"><h3>何を読むか</h3><p><b>Python</b>: <code>pyproject.toml</code>（静的な <code>[project]</code>）か <code>requirements.txt</code> → PyPI。<b>Rust</b>: <code>Cargo.toml</code>・<code>Cargo.lock</code>（ワークスペース対応）→ crates.io。<b>C++</b>: <code>vcpkg.json</code> → vcpkgのポート、<code>conanfile.py/.txt</code> → ConanCenterのレシピ。サブフォルダやファイルのURLも指定できます。</p></div>
+    <div class="card"><h3>判定は同じエンジン</h3><p>CLIと同じPythonコードをブラウザ内（Pyodide）で実行し、同じ基準で許可・禁止・不明を判定します。パッケージのインストールやビルド、コード実行はしません。対象OSに応じて環境マーカー・<code>cfg(...)</code>・vcpkgのplatform指定を評価します。</p></div>
+    <div class="card"><h3>結果は推定です</h3><p>RustはCargo.lockの版を優先し、ないときやPythonは「条件を満たす最新版」を選びます。vcpkgは最新ポート、Conanはレシピの記述をたどるため、実際のビルドとは異なる場合があります。開発用依存は除外します。</p></div>
   </div>
-  <p class="note">通信先は GitHub（raw.githubusercontent.com）、PyPI、Pyodideの配信元（cdn.jsdelivr.net）のみです。入力内容をこのサイトが保存・送信することはありません。非公開リポジトリ、Python以外の依存、同梱されたネイティブライブラリやソースは対象外です。結果は利用条件の法的な互換性を保証しません。</p>
+  <p class="note">通信先は GitHub（raw.githubusercontent.com、Cargoワークスペースの一覧にだけ api.github.com）、PyPI、crates.io（インデックスはGitHub上のコピー）、Pyodideの配信元（cdn.jsdelivr.net）のみです。入力内容をこのサイトが保存・送信することはありません。非公開リポジトリ、Git・パス指定の外部依存、CMakeのFetchContentやサブモジュール、同梱されたソースは対象外です。結果は利用条件の法的な互換性を保証しません。</p>
 </section>
 
 <section>
-  <h2>CLIで正確に検査する</h2>
+  <h2>CLIで正確に検査する（Python）</h2>
   <p>実際の仮想環境にインストールされた配布物を検査し、CIでポリシー違反を止められます。LICENSEファイルの収集、基準との差分検査、GitHub Actionにも対応しています。</p>
   <pre><code>python -m pip install 'git+https://github.com/rsasaki0109/oss_license_checker.git'
 oss-license-checker your-package --recursive \

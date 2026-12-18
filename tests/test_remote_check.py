@@ -128,7 +128,8 @@ class InspectTests(unittest.TestCase):
         self.assertEqual(rows["leaf"]["source"], "License")
         self.assertTrue(result["failed"])
         self.assertEqual({u["name"] for u in result["unresolved"]}, {"missing-on-pypi", "direct"})
-        self.assertEqual(result["input"], {"file": "pyproject.toml", "kind": "pyproject", "extras": ["extra-gpl"]})
+        self.assertEqual(result["input"], {"file": "pyproject.toml", "kind": "pyproject", "extras": ["extra-gpl"],
+                                           "ecosystem": "python", "label": "Python"})
         self.assertIn("Policy check failed", result["html"])
         self.assertIn("acme/app", result["markdown"])
         self.assertEqual(json.loads(result["json"]), result["rows"])

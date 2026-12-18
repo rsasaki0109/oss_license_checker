@@ -1,6 +1,6 @@
 // Runs the CLI's own Python code in the browser (Pyodide) against a GitHub repository.
 const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v0.29.3/full/";
-const DEFAULT_ALLOW = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "MPL-2.0", "PSF-2.0"];
+const DEFAULT_ALLOW = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "BSL-1.0", "Unicode-3.0", "MPL-2.0", "PSF-2.0"];
 const $ = (id) => document.getElementById(id);
 const form = $("check-form");
 const fields = {
@@ -60,9 +60,11 @@ async function loadRuntime() {
       const build = await (await fetch("app/build.json", { cache: "no-cache" })).json();
       py.globals.set("wheel_url", new URL("app/" + build.wheel, location.href).href);
       await py.runPythonAsync("import micropip\nawait micropip.install(wheel_url, deps=False)");
-      const source = await (await fetch("app/remote_check.py", { cache: "no-cache" })).text();
       py.FS.mkdirTree("/app");
-      py.FS.writeFile("/app/remote_check.py", source);
+      for (const module of build.modules) {
+        const source = await (await fetch("app/" + module, { cache: "no-cache" })).text();
+        py.FS.writeFile("/app/" + module, source);
+      }
       py.runPython("import sys\nsys.path.insert(0, '/app')");
       return py;
     })();
@@ -148,8 +150,10 @@ function showResult(result, request) {
     ? "要確認：ポリシー違反または不明なライセンスがあります"
     : hasRules ? "ポリシー検査を通過しました" : "ライセンスを一覧化しました（ポリシー未設定）";
   verdict.className = result.failed ? "verdict-fail" : "verdict-pass";
+  const platform = { linux: "Linux", macos: "macOS", windows: "Windows" }[request.options.platform];
+  const target = result.input.ecosystem === "python" ? `${platform} / Python ${request.options.python}` : platform;
   $("result-input").textContent =
-    `読み込み元: ${result.input.file} · 対象: ${request.options.platform} / Python ${request.options.python} · 版はPyPIメタデータからの推定`;
+    `${result.input.label} · 読み込み元: ${result.input.file} · 対象: ${target} · 版とライセンスはレジストリのメタデータからの推定`;
 
   const cards = $("counts");
   cards.replaceChildren();
@@ -221,7 +225,7 @@ async function run() {
     const started = Date.now();
     const update = (count) => {
       const seconds = Math.round((Date.now() - started) / 1000);
-      setStatus(`依存を調べています… GitHub・PyPIへの問い合わせ ${count} 件（${seconds}秒）`);
+      setStatus(`依存を調べています… GitHub・レジストリへの問い合わせ ${count} 件（${seconds}秒）`);
     };
     update(0);
     py.globals.set("request_json", JSON.stringify(request));

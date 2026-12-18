@@ -1,10 +1,11 @@
-"""Inspect a GitHub-hosted Python project from PyPI metadata (runs in the browser via Pyodide).
+"""Inspect a GitHub-hosted project's dependency licenses from registry metadata (runs in the browser via Pyodide).
 
-The repository's dependency declarations are read from raw.githubusercontent.com and versions
-are chosen from PyPI's JSON API. No package is installed or executed. The selected metadata is
-written as synthetic ``.dist-info`` directories so that the CLI's own ``collect`` and renderers
-produce the result. Version selection is a simplified estimate (highest compatible release, no
-backtracking); a lock file or a real installation can differ.
+The repository's dependency declarations are read from raw.githubusercontent.com. Python versions
+are chosen from PyPI's JSON API and the selected metadata is written as synthetic ``.dist-info``
+directories so that the CLI's own ``collect`` produces the rows. Rust (Cargo) and C++ (vcpkg,
+Conan) projects are handled by ``remote_rust`` and ``remote_cpp``, whose package lists are judged
+by the CLI's ``assess``. All output uses the CLI's renderers. No package is installed or executed.
+Version selection is a simplified estimate; a lock file or a real installation can differ.
 """
 
 import asyncio
@@ -348,18 +349,8 @@ def write_site(directory, resolved, warnings, environment=None, expanded=None):
     return directory
 
 
-async def discover(fetcher, location, environment, extras, source):
-    """Return (roots, local package descriptions, description of the input, notes)."""
-    notes = []
-    base = location["path"]
-    if base.endswith((".toml", ".txt", ".in")):
-        candidates = [base]
-    elif source == "pyproject":
-        candidates = [join_path(base, "pyproject.toml")]
-    elif source == "requirements":
-        candidates = [join_path(base, "requirements.txt")]
-    else:
-        candidates = [join_path(base, "pyproject.toml"), join_path(base, "requirements.txt")]
+async def discover_python(fetcher, location, environment, extras, candidates, notes):
+    """Return (roots, local package descriptions, description of the input), or None if nothing usable."""
     for path in candidates:
         if path.endswith(".toml"):
             status, body = await fetcher.text(raw_url(location, path))
@@ -382,51 +373,161 @@ async def discover(fetcher, location, environment, extras, source):
             if wanted - available:
                 raise CheckError(f"存在しない extras です: {', '.join(sorted(wanted - available))}（利用可能: {', '.join(sorted(available)) or 'なし'}）")
             root = info["name"] + (f"[{','.join(sorted(wanted))}]" if wanted else "")
-            return [Requirement(root)], [info], {"file": path, "kind": "pyproject", "extras": sorted(available)}, notes
+            return [Requirement(root)], [info], {"file": path, "kind": "pyproject", "extras": sorted(available)}
         requirements = await read_requirements(fetcher, location, path, environment, notes)
         if requirements is None:
             notes.append(f"{path} はありません")
             continue
         if not requirements:
             raise CheckError(f"{path} に検査できる依存がありません")
-        return requirements, [], {"file": path, "kind": "requirements", "extras": []}, notes
-    raise CheckError("pyproject.toml（静的な [project]）か requirements.txt が見つかりません。"
-                     "URLにサブフォルダやファイルを含めて指定できます。 " + " / ".join(notes))
+        return requirements, [], {"file": path, "kind": "requirements", "extras": []}
+    return None
 
 
-async def inspect_repository(url, fetch, *, allow=(), deny=(), fail_unknown=False, platform="linux", python="3.12",
-                             extras=(), source="auto", site_dir="/tmp/remote-check", progress=None):
-    from oss_license_checker.cli import collect, normalize_rules, render
+async def inspect_python(fetcher, location, candidates, options, notes):
+    from oss_license_checker.cli import collect
 
-    location = parse_github_url(url)
-    environment = target_environment(platform, python)
-    allow, deny = normalize_rules([a for a in allow if a.strip()]), normalize_rules([d for d in deny if d.strip()])
-    fetcher = Fetcher(fetch, progress=progress)
-    roots, local, described, notes = await discover(fetcher, location, environment, extras, source)
+    environment = target_environment(options["platform"], options["python"])
+    found = await discover_python(fetcher, location, environment, options["extras"], candidates, notes)
+    if found is None:
+        return None
+    roots, local, described = found
     resolver = Resolver(fetcher, environment, local)
     resolved = await resolver.resolve(roots)
     warnings = list(resolver.warnings)
     present = [r for r in roots if canonicalize_name(r.name) in resolved]
     if not present:
         raise CheckError("PyPIで解決できる依存がありませんでした")
-    directory = Path(site_dir) / f"run{len(list(Path(site_dir).glob('run*'))) if Path(site_dir).exists() else 0}"
+    site_dir = Path(options["site_dir"])
+    directory = site_dir / f"run{len(list(site_dir.glob('run*'))) if site_dir.exists() else 0}"
     write_site(directory, resolved, warnings, environment, resolver.expanded)
     sys.path.insert(0, str(directory))
     importlib.invalidate_caches()
     try:
         with marker_environment(environment):
-            rows, failed = collect([str(r) for r in present], allow, deny, fail_unknown, recursive=True, overrides={})
+            rows, _ = collect([str(r) for r in present], options["allow"], options["deny"], False, recursive=True, overrides={})
     finally:
         sys.path.remove(str(directory))
         importlib.invalidate_caches()
+    return {"rows": rows, "input": {**described, "ecosystem": "python"}, "warnings": warnings,
+            "unresolved": dict(resolver.unresolved), "roots": [str(r) for r in present],
+            "estimate": f"versions estimated from PyPI metadata for {options['platform']}, Python {options['python']}",
+            "coverage": "Python distribution metadata from PyPI"}
+
+
+ECOSYSTEMS = {
+    "python": ("pyproject.toml", "requirements.txt"),
+    "rust": ("Cargo.toml", "Cargo.lock"),
+    "vcpkg": ("vcpkg.json",),
+    "conan": ("conanfile.py", "conanfile.txt"),
+}
+ECOSYSTEM_LABELS = {"python": "Python", "rust": "Rust (Cargo)", "vcpkg": "C++ (vcpkg)", "conan": "C++ (Conan)"}
+SOURCES = {"auto": None, "python": "python", "pyproject": "python", "requirements": "python",
+           "rust": "rust", "vcpkg": "vcpkg", "conan": "conan"}
+
+
+def file_ecosystem(path):
+    name = path.rsplit("/", 1)[-1]
+    if name in {"Cargo.toml", "Cargo.lock"}:
+        return "rust"
+    if name == "vcpkg.json":
+        return "vcpkg"
+    if name in {"conanfile.py", "conanfile.txt"}:
+        return "conan"
+    if name.endswith((".toml", ".txt", ".in")):
+        return "python"
+    return None
+
+
+def license_evidence(value, label):
+    """(license value, metadata source) for assess(); empty values are missing evidence."""
+    value = (value or "").strip()
+    return (value, label) if value else ("UNKNOWN", "missing")
+
+
+async def inspect_repository(url, fetch, *, allow=(), deny=(), fail_unknown=False, platform="linux", python="3.12",
+                             extras=(), source="auto", site_dir="/tmp/remote-check", progress=None):
+    from oss_license_checker.cli import assess, normalize_rules, render
+
+    location = parse_github_url(url)
+    if source not in SOURCES:
+        raise CheckError(f"未対応の読み込み元です: {source}")
+    target_environment(platform, python)
+    allow, deny = normalize_rules([a for a in allow if a.strip()]), normalize_rules([d for d in deny if d.strip()])
+    options = {"platform": platform, "python": python, "extras": list(extras), "allow": allow, "deny": deny,
+               "site_dir": site_dir}
+    fetcher = Fetcher(fetch, progress=progress)
+    notes = []
+    base = location["path"]
+    explicit = file_ecosystem(base) if base.rsplit("/", 1)[-1].count(".") else None
+    if explicit:
+        directory, order = base.rpartition("/")[0], [explicit]
+        files = {explicit: [base]}
+    else:
+        directory = base
+        wanted = SOURCES[source]
+        order = [wanted] if wanted else list(ECOSYSTEMS)
+        files = {eco: [join_path(directory, name) for name in ECOSYSTEMS[eco]] for eco in order}
+        if source == "pyproject":
+            files["python"] = files["python"][:1]
+        elif source == "requirements":
+            files["python"] = files["python"][1:]
+    available = {}
+    if not explicit:
+        everything = [(eco, join_path(directory, name)) for eco, names in ECOSYSTEMS.items() for name in names]
+        statuses = await asyncio.gather(*(fetcher.text(raw_url(location, path)) for _, path in everything))
+        for (eco, path), (status, _) in zip(everything, statuses):
+            if status == 200:
+                available.setdefault(eco, []).append(path)
+    result = None
+    for eco in order:
+        if not explicit and not available.get(eco):
+            continue
+        if extras and eco != "python":
+            notes.append("extras は Python プロジェクトでのみ使います")
+        if eco == "python":
+            result = await inspect_python(fetcher, location, files[eco], options, notes)
+        elif eco == "rust":
+            import remote_rust
+            result = await remote_rust.inspect(fetcher, location, directory, files[eco], options, notes)
+        else:
+            import remote_cpp
+            result = await remote_cpp.inspect(fetcher, location, directory, eco, files[eco], options, notes)
+        if result is not None:
+            break
+    if result is None:
+        looked = "、".join(name for eco in order for name in ECOSYSTEMS[eco])
+        raise CheckError(f"依存の定義ファイルが見つかりません（{looked} を探しました）。"
+                         "URLにサブフォルダやファイルを含めて指定できます。" + (" " + " / ".join(notes) if notes else ""))
+    chosen = result["input"]["ecosystem"]
+    for eco, paths in available.items():
+        if eco != chosen:
+            notes.append(f"このリポジトリには {ECOSYSTEM_LABELS[eco]} の {', '.join(paths)} もあります。"
+                         "「依存の読み込み元」で切り替えられます")
+    rows = result.get("rows")
+    if rows is None:
+        rows = []
+        for package in result["packages"]:
+            value, label = license_evidence(package.get("license"), package["source"])
+            rows.append(assess(package["name"], package["version"], value, label, allow, deny))
+        rows.sort(key=lambda row: (row["name"].lower(), row["version"]))
+    if not rows:
+        raise CheckError("検査できるパッケージがありませんでした。" + (" " + " / ".join(notes) if notes else ""))
+    failed = any(r["status"] == "denied" or (fail_unknown and r["status"] == "unknown") for r in rows)
     repository = f"github.com/{location['owner']}/{location['repo']}"
-    scope = (f"{repository} @ {location['ref']} · {described['file']} · {', '.join(str(r) for r in present)} "
-             f"(including transitive dependencies; versions estimated from PyPI metadata for {platform}, Python {python})")
+    scope = (f"{repository} @ {location['ref']} · {result['input']['file']} · {', '.join(result['roots'])} "
+             f"(including transitive dependencies; {result['estimate']})")
     policy = {"allow": allow, "deny": deny, "fail-unknown": fail_unknown}
+    coverage = result["coverage"]
+
+    def rendered(format):
+        text = render(rows, format, policy=policy, scope=scope).replace("installed Python distribution metadata", coverage)
+        return text if chosen == "python" else text.replace("your Python dependencies", "your dependencies")
+
     return {"rows": rows, "failed": failed, "scope": scope, "repository": repository, "ref": location["ref"],
-            "input": described, "notes": notes, "warnings": warnings,
-            "unresolved": [{"name": k, "reason": v} for k, v in sorted(resolver.unresolved.items())],
-            "html": render(rows, "html", policy=policy, scope=scope),
-            "markdown": render(rows, "markdown", policy=policy, scope=scope),
+            "input": {**result["input"], "label": ECOSYSTEM_LABELS[chosen]}, "notes": notes,
+            "warnings": result["warnings"],
+            "unresolved": [{"name": k, "reason": v} for k, v in sorted(result["unresolved"].items())],
+            "html": rendered("html"), "markdown": rendered("markdown"),
             "json": render(rows, "json", policy=policy, scope=scope),
             "csv": render(rows, "csv", policy=policy, scope=scope)}
