@@ -20,10 +20,9 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install build
       - run: python -m build --wheel
-      - name: Build site
+      - name: Generate sample reports
         run: |
-          mkdir -p _site/reports _site/assets
-          cp docs/assets/* _site/assets/
+          mkdir -p _site/reports
           for project in requests httpx rich; do
             env="$RUNNER_TEMP/env-$project"
             python -m venv "$env"
@@ -32,9 +31,8 @@ jobs:
               --config "examples/validation/$project/policy.toml" \
               --format html --output "_site/reports/$project.html"
           done
-          info="$(date -u +%Y-%m-%d) · ${GITHUB_SHA::7}"
-          sed "s|__BUILD_INFO__|$info|" pages/index.html > _site/index.html
-          chmod -R a+rX _site
+      - name: Assemble site
+        run: bash scripts/build_pages.sh _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -3,79 +3,130 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OSS License Checker — Know what ships.</title>
-<meta name="description" content="Python環境にインストールされたパッケージのライセンスを一覧化し、CIで許可・禁止ルールを検査するCLI。">
-<style>
-:root{color-scheme:light;--ink:#172c2b;--muted:#596c69;--line:#d8e3df;--dark:#102c29;--accent:#9de9b5}
-*{box-sizing:border-box}body{margin:0;background:#f3f6f3;color:var(--ink);font:16px/1.7 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
-main{max-width:1080px;margin:auto;padding:40px 24px}a{color:#1d6b4f}
-header{background:var(--dark);color:#eff9f1;border-radius:22px;padding:48px 40px}
-.eyebrow{font-size:12px;letter-spacing:.16em;font-weight:700;text-transform:uppercase;color:#a8d6bb}
-h1{font-size:clamp(34px,6vw,60px);line-height:1.08;letter-spacing:-.04em;margin:18px 0}
-header p{color:#c4d8ce;max-width:720px}
-.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
-.btn{display:inline-block;padding:10px 18px;border-radius:10px;font-weight:700;text-decoration:none}
-.btn.primary{background:var(--accent);color:var(--dark)}.btn.ghost{border:1px solid #4d6f63;color:#eff9f1}
-.hero{display:block;width:100%;border-radius:16px;margin:28px 0 0;border:1px solid #29483d}
-h2{font-size:24px;letter-spacing:-.02em;margin:44px 0 14px}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.card{background:white;border:1px solid var(--line);border-radius:14px;padding:22px}
-.card h3{margin:0 0 6px;font-size:18px}.card p{margin:0;color:var(--muted);font-size:15px}
-.card a.more{display:inline-block;margin-top:12px;font-weight:700}
-pre{background:var(--dark);color:#dff3e6;border-radius:14px;padding:20px;overflow-x:auto;font:14px/1.6 ui-monospace,monospace}
-.note{color:var(--muted);font-size:14px}
-ul.links{padding-left:20px}footer{color:var(--muted);font-size:13px;margin:40px 0 12px}
-@media(max-width:760px){.grid{grid-template-columns:1fr}header{padding:30px 22px}}
-</style>
+<title>OSS License Checker — GitHubリポジトリの依存ライセンスを調査</title>
+<meta name="description" content="GitHubのPythonプロジェクトのURLを入れるだけで、依存パッケージのライセンスを一覧化し、許可・禁止ルールで検査します。">
+<link rel="stylesheet" href="app/style.css">
 </head>
 <body>
 <main>
 <header>
-  <div class="eyebrow">Python · CLI · GitHub Action</div>
-  <h1>OSS License Checker</h1>
-  <p>依存ライセンスの可視化から、リリース前のポリシー検査まで。Python環境にインストールされたパッケージのライセンスを一覧化し、CIで許可・禁止ルールを検査するCLIです。パッケージのコードは実行せず、ローカルの配布メタデータを読み取ります。</p>
-  <div class="actions">
-    <a class="btn primary" href="#reports">サンプルレポートを見る</a>
-    <a class="btn ghost" href="https://github.com/rsasaki0109/oss_license_checker">GitHubリポジトリ</a>
-  </div>
-  <img class="hero" src="assets/hero.gif" alt="ライセンスを一覧化し、リリース前にポリシー違反を検出するCLIのデモ">
+  <div class="eyebrow">OSS License Checker</div>
+  <h1>Know what ships.</h1>
+  <p class="lead">GitHubのPythonプロジェクトのURLを入れると、依存パッケージ（推移依存を含む）のライセンスを一覧化し、ポリシーで検査します。ブラウザ内で動くので、インストールは不要です。</p>
+
+  <form id="check-form" autocomplete="off">
+    <label class="sr-only" for="repo">GitHubリポジトリのURL</label>
+    <div class="search">
+      <input id="repo" name="repo" type="text" inputmode="url" spellcheck="false" required
+             placeholder="https://github.com/owner/repo">
+      <button id="submit" type="submit">調査する</button>
+    </div>
+    <p class="examples">例:
+      <button type="button" class="chip" data-repo="https://github.com/psf/requests">psf/requests</button>
+      <button type="button" class="chip" data-repo="https://github.com/encode/httpx">encode/httpx</button>
+      <button type="button" class="chip" data-repo="https://github.com/fastapi/fastapi">fastapi/fastapi</button>
+      <button type="button" class="chip" data-repo="https://github.com/Textualize/rich">Textualize/rich</button>
+    </p>
+    <details class="options">
+      <summary>詳細設定（対象環境・extras・ポリシー）</summary>
+      <div class="option-grid">
+        <label>対象OS
+          <select id="platform" name="os">
+            <option value="linux">Linux</option>
+            <option value="macos">macOS</option>
+            <option value="windows">Windows</option>
+          </select>
+        </label>
+        <label>Python
+          <select id="python" name="py">
+            <option>3.11</option><option selected>3.12</option><option>3.13</option><option>3.14</option>
+          </select>
+        </label>
+        <label>依存の読み込み元
+          <select id="source" name="source">
+            <option value="auto">自動（pyproject.toml → requirements.txt）</option>
+            <option value="pyproject">pyproject.toml</option>
+            <option value="requirements">requirements.txt</option>
+          </select>
+        </label>
+        <label>extras（カンマ区切り）
+          <input id="extras" name="extras" type="text" spellcheck="false" placeholder="例: http2, cli">
+        </label>
+        <label class="wide">許可するライセンス（SPDX、カンマまたは改行区切り。空なら一覧のみ）
+          <textarea id="allow" name="allow" rows="2" spellcheck="false"></textarea>
+        </label>
+        <label class="wide">禁止するライセンス
+          <textarea id="deny" name="deny" rows="1" spellcheck="false" placeholder="例: GPL-3.0-only, AGPL-3.0-only"></textarea>
+        </label>
+        <label class="check wide"><input id="fail-unknown" name="unknown" type="checkbox" checked> 不明なライセンスも違反として扱う</label>
+      </div>
+    </details>
+  </form>
 </header>
 
-<h2 id="reports">サンプルレポート</h2>
-<p class="note">公開ライブラリの固定バージョンと検証用ポリシーを使い、デプロイ時に本ツールで生成したHTMLレポートです（<code>__BUILD_INFO__</code>）。ポリシーは設定例で、あらゆるプロジェクトへの推奨設定ではありません。</p>
-<div class="grid">
-  <div class="card"><h3>Requests</h3><p>requests と推移依存を、許可リストと <code>fail-unknown</code> で検査。</p><a class="more" href="reports/requests.html">レポートを開く →</a></div>
-  <div class="card"><h3>HTTPX</h3><p>httpx と推移依存を同じ厳格なポリシーで検査。</p><a class="more" href="reports/httpx.html">レポートを開く →</a></div>
-  <div class="card"><h3>Rich</h3><p>Classifierのみの依存に、確認済みのバージョン限定補正を適用。</p><a class="more" href="reports/rich.html">レポートを開く →</a></div>
-</div>
+<section id="status" class="status" role="status" aria-live="polite" hidden></section>
 
-<h2>最初の検査まで</h2>
-<p>Python 3.11以上とGitを用意してください。Linux・macOSでは次の手順でRequestsとその依存を試せます。</p>
-<pre><code>git clone https://github.com/rsasaki0109/oss_license_checker.git
-cd oss_license_checker
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install . requests
-oss-license-checker requests --recursive \
-  --config examples/validation/requests/policy.toml \
-  --format html --output licenses.html</code></pre>
+<section id="result" hidden>
+  <div class="result-head">
+    <div>
+      <div class="eyebrow dark" id="result-repo"></div>
+      <h2 id="verdict"></h2>
+      <p id="result-input" class="muted"></p>
+    </div>
+    <div class="result-actions">
+      <button type="button" class="ghost-btn" id="copy-link">リンクをコピー</button>
+      <button type="button" class="ghost-btn" data-download="html">HTML</button>
+      <button type="button" class="ghost-btn" data-download="markdown">Markdown</button>
+      <button type="button" class="ghost-btn" data-download="json">JSON</button>
+      <button type="button" class="ghost-btn" data-download="csv">CSV</button>
+    </div>
+  </div>
+  <div class="cards" id="counts"></div>
+  <div id="extras-panel" class="panel" hidden>
+    <strong>このプロジェクトのextras:</strong> <span id="extras-list"></span>
+    <span class="muted">（クリックで追加して再調査）</span>
+  </div>
+  <div id="messages"></div>
+  <iframe id="report" title="ライセンスレポート" sandbox="allow-same-origin"></iframe>
+</section>
 
-<h2>CIで検査する</h2>
-<pre><code>oss-license-checker --allow MIT --allow Apache-2.0 --allow BSD-3-Clause \
-  --deny GPL-3.0-only --fail-unknown --format json --output licenses.json</code></pre>
-<p class="note">許可・禁止リスト、確認済みライセンスの補正、基準JSONとの差分検査、LICENSEファイルの収集、GitHub Actionとしての利用に対応しています。詳しくはREADMEを参照してください。</p>
+<section class="explain">
+  <h2>しくみと注意点</h2>
+  <div class="grid">
+    <div class="card"><h3>何を読むか</h3><p>公開リポジトリの <code>pyproject.toml</code>（静的な <code>[project]</code>）か <code>requirements.txt</code> を読み、PyPIのメタデータから推移依存をたどります。サブフォルダやファイルのURLも指定できます。</p></div>
+    <div class="card"><h3>判定は同じエンジン</h3><p>CLIと同じPythonコードをブラウザ内（Pyodide）で実行し、同じ基準で許可・禁止・不明を判定します。パッケージのインストールやコード実行はしません。</p></div>
+    <div class="card"><h3>結果は推定です</h3><p>版は「条件を満たす最新版」を選ぶ簡易解決で、ロックファイルや実際のインストールとは異なる場合があります。リリース判断には、実環境でのCLI検査を使ってください。</p></div>
+  </div>
+  <p class="note">通信先は GitHub（raw.githubusercontent.com）、PyPI、Pyodideの配信元（cdn.jsdelivr.net）のみです。入力内容をこのサイトが保存・送信することはありません。非公開リポジトリ、Python以外の依存、同梱されたネイティブライブラリやソースは対象外です。結果は利用条件の法的な互換性を保証しません。</p>
+</section>
 
-<h2>ドキュメント</h2>
-<ul class="links">
-  <li><a href="https://github.com/rsasaki0109/oss_license_checker#readme">README（使い方・オプション）</a></li>
-  <li><a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/docs/VALIDATION.md">実プロジェクト検証</a></li>
-  <li><a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/docs/CALIBREX_VALIDATION.md">Calibrexでの検証結果</a></li>
-  <li><a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/docs/SOURCE_INVENTORY.md">ソース公開の確認候補を作る</a></li>
-  <li><a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/docs/PRODUCT_GOALS.md">目的と受け入れ条件</a></li>
-  <li><a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/CHANGELOG.md">変更履歴</a></li>
-</ul>
+<section>
+  <h2>CLIで正確に検査する</h2>
+  <p>実際の仮想環境にインストールされた配布物を検査し、CIでポリシー違反を止められます。LICENSEファイルの収集、基準との差分検査、GitHub Actionにも対応しています。</p>
+  <pre><code>python -m pip install 'git+https://github.com/rsasaki0109/oss_license_checker.git'
+oss-license-checker your-package --recursive \
+  --allow MIT --allow Apache-2.0 --allow BSD-3-Clause \
+  --fail-unknown --format html --output licenses.html</code></pre>
+  <img class="demo" src="assets/hero.gif" alt="ライセンスを一覧化し、リリース前にポリシー違反を検出するCLIのデモ" loading="lazy">
+  <p class="note">CIで生成したサンプルレポート（固定バージョン・実インストール）:
+    <a href="reports/requests.html">Requests</a> ·
+    <a href="reports/httpx.html">HTTPX</a> ·
+    <a href="reports/rich.html">Rich</a>（__BUILD_INFO__）</p>
+</section>
 
-<footer>本ツールの結果は利用条件の法的な互換性を保証するものではありません。 · <a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/LICENSE">MIT License</a></footer>
+<section>
+  <h2>ドキュメント</h2>
+  <ul class="links">
+    <li><a href="https://github.com/rsasaki0109/oss_license_checker#readme">README（使い方・オプション）</a></li>
+    <li><a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/docs/VALIDATION.md">実プロジェクト検証</a></li>
+    <li><a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/docs/CALIBREX_VALIDATION.md">Calibrexでの検証結果</a></li>
+    <li><a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/docs/SOURCE_INVENTORY.md">ソース公開の確認候補を作る</a></li>
+    <li><a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/CHANGELOG.md">変更履歴</a></li>
+  </ul>
+</section>
+
+<footer>本ツールの結果は利用条件の法的な互換性を保証するものではありません。 · <a href="https://github.com/rsasaki0109/oss_license_checker">GitHub</a> · <a href="https://github.com/rsasaki0109/oss_license_checker/blob/main/LICENSE">MIT License</a></footer>
 </main>
+<script type="module" src="app/app.js"></script>
 </body>
 </html>

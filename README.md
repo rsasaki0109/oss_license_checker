@@ -8,7 +8,7 @@
 
 **Know what ships.** 依存ライセンスの可視化から、リリース前のポリシー検査まで。
 
-🌐 [Webサイトとサンプルレポート](https://rsasaki0109.github.io/oss_license_checker/)
+🌐 [Webで試す](https://rsasaki0109.github.io/oss_license_checker/)：GitHubのURLを入れるだけで、Pythonプロジェクトの依存ライセンスをブラウザ内で調査できます（PyPIメタデータからの推定）。
 
 目的は、OSSを公開・配布する前に依存ライセンスと未確認事項を把握し、対応漏れを防ぐことです。[目的と受け入れ条件](docs/PRODUCT_GOALS.md) · [検証記録](docs/RELEASE_CANDIDATE.md) · [変更履歴](CHANGELOG.md)
 
