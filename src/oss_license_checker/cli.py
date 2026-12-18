@@ -113,6 +113,34 @@ def evaluate(expression, allow, deny):
     return result
 
 
+def assess(name, version, license_value, source, allow=(), deny=(), override=None):
+    """Judge one package's license evidence; ``allow``/``deny`` must already be normalized.
+
+    Used for installed distributions and for registry metadata from other ecosystems.
+    """
+    effective_license = override["license"] if override else license_value
+    status = "unknown"
+    reason = "License metadata is missing"
+    # Classifier labels and free-form license bodies need manual review.
+    if override or (source != "missing" and source != "Classifier"):
+        try:
+            if effective_license.upper() in {"UNKNOWN", "UNLICENSED", "NONE", "NOASSERTION"}:
+                raise ValueError("unknown license")
+            status = "allowed" if evaluate(effective_license, set(allow), set(deny)) else "denied"
+            if status == "allowed":
+                reason = "A license alternative is permitted" if allow or deny else "SPDX expression recognized; no allow/deny policy evaluated"
+            else:
+                reason = "No license alternative is permitted by the policy"
+        except ValueError as exc:
+            reason = str(exc)
+    elif source == "Classifier":
+        reason = "Classifier labels require manual review"
+    return {"name": name, "version": version,
+            "license": license_value, "source": source, "status": status, "reason": reason,
+            "effective_license": effective_license, "override_reason": override["reason"] if override else "",
+            "assessment": "policy-evaluated" if allow or deny else "inventory-only"}
+
+
 def collect(names=None, allow=(), deny=(), fail_unknown=False, recursive=False, overrides=None):
     allow, deny = normalize_rules(allow), normalize_rules(deny)
     overrides = validate_overrides(overrides if overrides is not None else {})
@@ -127,27 +155,7 @@ def collect(names=None, allow=(), deny=(), fail_unknown=False, recursive=False, 
         override = overrides.get(name)
         if override and Version(dist.version) != Version(override["version"]):
             raise ValueError(f"Override for {name} was reviewed for {override['version']}, but installed version is {dist.version}; review the license again")
-        effective_license = override["license"] if override else license_value
-        status = "unknown"
-        reason = "License metadata is missing"
-        # Classifier labels and free-form license bodies need manual review.
-        if override or (source != "missing" and source != "Classifier"):
-            try:
-                if effective_license.upper() in {"UNKNOWN", "UNLICENSED", "NONE", "NOASSERTION"}:
-                    raise ValueError("unknown license")
-                status = "allowed" if evaluate(effective_license, set(allow), set(deny)) else "denied"
-                if status == "allowed":
-                    reason = "A license alternative is permitted" if allow or deny else "SPDX expression recognized; no allow/deny policy evaluated"
-                else:
-                    reason = "No license alternative is permitted by the policy"
-            except ValueError as exc:
-                reason = str(exc)
-        elif source == "Classifier":
-            reason = "Classifier labels require manual review"
-        rows.append({"name": dist.metadata["Name"], "version": dist.version,
-                     "license": license_value, "source": source, "status": status, "reason": reason,
-                     "effective_license": effective_license, "override_reason": override["reason"] if override else "",
-                     "assessment": "policy-evaluated" if allow or deny else "inventory-only"})
+        rows.append(assess(dist.metadata["Name"], dist.version, license_value, source, allow, deny, override))
     failed = any(r["status"] == "denied" or (fail_unknown and r["status"] == "unknown") for r in rows)
     return rows, failed
 
